@@ -1,5 +1,6 @@
 import os
 import re
+from pathlib import Path
 
 FIELD_ORDER = [
     "Section:",
@@ -12,6 +13,7 @@ FIELD_ORDER = [
 ]
 
 SECTION_BLOCK_PATTERN = re.compile(r"^Section:\s*.*?(?=^Section:\s*|\Z)", re.MULTILINE | re.DOTALL)
+DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "raw_documents"
 
 def clean_text(text):
     text = re.sub(r'\s+', ' ', text)
@@ -83,7 +85,7 @@ def _iter_section_blocks(content):
     raw_sections = content.split("Section:")
     return ["Section:" + section for section in raw_sections if section.strip()]
 
-def load_and_chunk_documents(data_dir="data/raw_documents", chunk_size=200):
+def load_and_chunk_documents(data_dir=DEFAULT_DATA_DIR, chunk_size=200):
     documents = []
     
     if not os.path.exists(data_dir):

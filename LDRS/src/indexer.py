@@ -1,7 +1,10 @@
 import os
+from pathlib import Path
 from sentence_transformers import SentenceTransformer
 import chromadb
 from preprocess import load_and_chunk_documents
+
+VECTOR_DB_DIR = Path(__file__).resolve().parent.parent / "vector_db"
 
 def build_indices():
     docs = load_and_chunk_documents()
@@ -24,7 +27,7 @@ def build_indices():
     ]
 
     # 1. Setup Semantic Vector Database (ChromaDB)
-    client = chromadb.PersistentClient(path="./vector_db")
+    client = chromadb.PersistentClient(path=str(VECTOR_DB_DIR))
     collection_name = "legal_docs"
     
     # Reset collection if it already exists

@@ -167,6 +167,7 @@ If `LEGAL_API_URL` is not set, the app uses only local retrieval.
 
 ## Notes
 
+- The statute data and ChromaDB paths are resolved relative to this project, so launching the app from a different working directory will not select a different or empty database.
 - The local search works best when the raw statute file follows a consistent field format.
 - The PDF report includes only the fields shown in the UI results.
 - The app is optimized for statute lookup and retrieval, not for legal advice.

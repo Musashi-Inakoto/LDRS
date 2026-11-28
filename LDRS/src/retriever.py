@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 from sentence_transformers import SentenceTransformer
 import chromadb
@@ -17,11 +18,12 @@ FIELD_WEIGHTS = {
     "charges_action": 3,
     "searchable_text": 2,
 }
+VECTOR_DB_DIR = Path(__file__).resolve().parent.parent / "vector_db"
 
 class LegalRetriever:
     def __init__(self):
         try:
-            self.client = chromadb.PersistentClient(path="./vector_db")
+            self.client = chromadb.PersistentClient(path=str(VECTOR_DB_DIR))
         except Exception:
             try:
                 self.client = chromadb.Client()
