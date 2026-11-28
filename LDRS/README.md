@@ -32,7 +32,7 @@ Responsibilities:
 - Loads the local ChromaDB collection from `vector_db/`
 - Uses a SentenceTransformer embedding model for semantic search
 - Performs keyword-based scoring over parsed statute fields
-- Merges keyword and vector results
+- Merges keyword and vector results, with an in-memory semantic fallback when the vector index is missing or returns too few matches
 - Falls back to the API client when local results are insufficient
 
 ### `src/preprocess.py`

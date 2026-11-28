@@ -9,6 +9,7 @@ from preprocess import parse_section_block
 from retriever import LegalRetriever
 
 
+@st.cache_resource
 def get_retriever():
     return LegalRetriever()
 

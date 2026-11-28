@@ -1,3 +1,4 @@
+import math
 import re
 from pathlib import Path
 
@@ -19,8 +20,7 @@ FIELD_WEIGHTS = {
     "searchable_text": 2,
 }
 VECTOR_DB_DIR = Path(__file__).resolve().parent.parent / "vector_db"
-VEHICLE_TERMS = {"car", "automobile", "vehicle", "motorcycle", "bike", "truck"}
-ACCIDENT_TERMS = {"hit", "crash", "collision", "accident"}
+MIN_SEMANTIC_SIMILARITY = 0.2
 
 class LegalRetriever:
     def __init__(self):
@@ -36,6 +36,7 @@ class LegalRetriever:
         self.model = SentenceTransformer("all-MiniLM-L6-v2")
         self.api_client = LegalAPIClient()
         self._docs_cache = None
+        self._document_embeddings = None
 
     def _load_collection(self):
         try:
@@ -59,21 +60,7 @@ class LegalRetriever:
     @staticmethod
     def _has_query_overlap(query_tokens, text):
         lowered = text.lower()
-        has_vehicle_context = bool(VEHICLE_TERMS.intersection(query_tokens))
-        return any(
-            variant in lowered
-            for token in query_tokens
-            for variant in LegalRetriever._query_variants(token, has_vehicle_context)
-        )
-
-    @staticmethod
-    def _query_variants(token, has_vehicle_context):
-        variants = {token}
-        if token in VEHICLE_TERMS:
-            variants.update({"car", "cars", "vehicle", "vehicles", "automobile", "automobiles"})
-        if has_vehicle_context and token in ACCIDENT_TERMS:
-            variants.update({"hit", "crash", "collision", "collisions", "accident", "accidents"})
-        return variants
+        return any(token in lowered for token in query_tokens)
 
     @staticmethod
     def _get_doc_text(doc):
@@ -107,16 +94,14 @@ class LegalRetriever:
 
         score = 0.0
         matched_tokens = set()
-        has_vehicle_context = bool(VEHICLE_TERMS.intersection(query_tokens))
 
         for token in query_tokens:
             token_score = 0.0
-            variants = self._query_variants(token, has_vehicle_context)
             for field, weight in FIELD_WEIGHTS.items():
                 value = doc.get(field, "")
-                if value and variants.intersection(self._field_tokens(value)):
+                if value and token in self._field_tokens(value):
                     token_score = max(token_score, float(weight))
-            if token_score == 0.0 and any(variant in searchable_blob for variant in variants):
+            if token_score == 0.0 and token in searchable_blob:
                 token_score = 1.0
             if token_score > 0.0:
                 matched_tokens.add(token)
@@ -170,6 +155,48 @@ class LegalRetriever:
             })
 
         scored.sort(key=lambda item: item.get("score", 0), reverse=True)
+        return scored[:top_k]
+
+    @staticmethod
+    def _normalize_embedding(embedding):
+        values = [float(value) for value in embedding]
+        norm = math.sqrt(sum(value * value for value in values))
+        return [value / norm for value in values] if norm else []
+
+    def _semantic_search(self, query, top_k=5):
+        docs = self._load_docs()
+        if not docs:
+            return []
+
+        if self._document_embeddings is None:
+            search_texts = [doc.get("search_text") or self._get_doc_text(doc) for doc in docs]
+            embeddings = self.model.encode(search_texts, show_progress_bar=False)
+            self._document_embeddings = [
+                self._normalize_embedding(embedding)
+                for embedding in embeddings.tolist()
+            ]
+
+        query_embedding = self._normalize_embedding(self.model.encode(query).tolist())
+        if not query_embedding:
+            return []
+
+        scored = []
+        for doc, embedding in zip(docs, self._document_embeddings):
+            if len(embedding) != len(query_embedding):
+                continue
+            similarity = sum(query_value * doc_value for query_value, doc_value in zip(query_embedding, embedding))
+            if similarity < MIN_SEMANTIC_SIMILARITY:
+                continue
+
+            scored.append({
+                "id": doc["id"],
+                "text": self._get_doc_text(doc).strip(),
+                "source": doc.get("source", "local_index"),
+                "origin": "local",
+                "score": similarity * 10.0,
+            })
+
+        scored.sort(key=lambda item: item["score"], reverse=True)
         return scored[:top_k]
 
     def _local_search(self, query, top_k=5):
@@ -268,11 +295,17 @@ class LegalRetriever:
         try:
             keyword_hits = self._keyword_search(query, top_k=max(top_k * 5, 10))
             local_hits = self._local_search(query, top_k=max(top_k * 5, 10))
+            if len(local_hits) < top_k:
+                fallback_hits = self._semantic_search(query, top_k=max(top_k * 5, 10))
+                local_hits = self._merge_hits(local_hits, fallback_hits, top_k=max(top_k * 5, 10))
             combined = self._merge_hits(keyword_hits, local_hits, top_k=max(top_k * 5, 10))
         except Exception:
             self._refresh_collection()
             keyword_hits = self._keyword_search(query, top_k=max(top_k * 5, 10))
             local_hits = self._local_search(query, top_k=max(top_k * 5, 10))
+            if len(local_hits) < top_k:
+                fallback_hits = self._semantic_search(query, top_k=max(top_k * 5, 10))
+                local_hits = self._merge_hits(local_hits, fallback_hits, top_k=max(top_k * 5, 10))
             combined = self._merge_hits(keyword_hits, local_hits, top_k=max(top_k * 5, 10))
 
         if len(combined) < top_k and self.api_client.enabled:
