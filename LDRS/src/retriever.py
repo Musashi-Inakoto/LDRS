@@ -19,6 +19,8 @@ FIELD_WEIGHTS = {
     "searchable_text": 2,
 }
 VECTOR_DB_DIR = Path(__file__).resolve().parent.parent / "vector_db"
+VEHICLE_TERMS = {"car", "automobile", "vehicle", "motorcycle", "bike", "truck"}
+ACCIDENT_TERMS = {"hit", "crash", "collision", "accident"}
 
 class LegalRetriever:
     def __init__(self):
@@ -57,7 +59,21 @@ class LegalRetriever:
     @staticmethod
     def _has_query_overlap(query_tokens, text):
         lowered = text.lower()
-        return any(token in lowered for token in query_tokens)
+        has_vehicle_context = bool(VEHICLE_TERMS.intersection(query_tokens))
+        return any(
+            variant in lowered
+            for token in query_tokens
+            for variant in LegalRetriever._query_variants(token, has_vehicle_context)
+        )
+
+    @staticmethod
+    def _query_variants(token, has_vehicle_context):
+        variants = {token}
+        if token in VEHICLE_TERMS:
+            variants.update({"car", "cars", "vehicle", "vehicles", "automobile", "automobiles"})
+        if has_vehicle_context and token in ACCIDENT_TERMS:
+            variants.update({"hit", "crash", "collision", "collisions", "accident", "accidents"})
+        return variants
 
     @staticmethod
     def _get_doc_text(doc):
@@ -91,14 +107,16 @@ class LegalRetriever:
 
         score = 0.0
         matched_tokens = set()
+        has_vehicle_context = bool(VEHICLE_TERMS.intersection(query_tokens))
 
         for token in query_tokens:
             token_score = 0.0
+            variants = self._query_variants(token, has_vehicle_context)
             for field, weight in FIELD_WEIGHTS.items():
                 value = doc.get(field, "")
-                if value and token in self._field_tokens(value):
+                if value and variants.intersection(self._field_tokens(value)):
                     token_score = max(token_score, float(weight))
-            if token_score == 0.0 and token in searchable_blob:
+            if token_score == 0.0 and any(variant in searchable_blob for variant in variants):
                 token_score = 1.0
             if token_score > 0.0:
                 matched_tokens.add(token)
